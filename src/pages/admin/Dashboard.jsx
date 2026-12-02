@@ -883,6 +883,7 @@ const AdminDashboard = () => {
 
       const maxLen = Math.max(plannedValues.length, actualValues.length, taskNameValues.length);
       const rows = [];
+      const allPendingRows = [];
       
       const parseFilterDate = (val) => {
         if (val === null || val === undefined || val === "") return null;
@@ -956,6 +957,17 @@ const AdminDashboard = () => {
               delay: delayVal
             });
           }
+
+          // Collect all pending tasks (ignoring date range)
+          const isPending = String(actualVal || "").trim() === "";
+          if (isPending) {
+            allPendingRows.push({
+              taskName: detailTaskName,
+              planned: plannedVal,
+              actual: actualVal,
+              delay: delayVal
+            });
+          }
         }
       }
 
@@ -964,6 +976,7 @@ const AdminDashboard = () => {
         type,
         title: `Total Achievement Details`,
         rows,
+        allPendingRows,
         loading: false
       });
     } catch (error) {

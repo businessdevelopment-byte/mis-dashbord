@@ -441,7 +441,7 @@ const UserDetailsModal = ({
 
         // Status filter
         if (statusFilter === "ontime") rows = rows.filter(isOnTimeRow);
-        else if (statusFilter === "pending") rows = rows.filter(isPendingRow);
+        else if (statusFilter === "pending") rows = activeDrillDown.allPendingRows || rows.filter(isPendingRow);
         else if (statusFilter === "delay") rows = rows.filter(isDelayRow);
 
         // Time filter
