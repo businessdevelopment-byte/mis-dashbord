@@ -3,8 +3,9 @@
 const editorColumns = {
   '1i3-z4Vkk3nj-QRx3tHKVX3lXpj0MuMfrIf1oBZr9xGw': {
     'poster fms': { J: 'BP', U: 'BP', AH: 'BP' },
-    'reel fms': { Q: 'BU', Z: 'BU', AM: 'BU' },
+    'reel fms': { Q: 'BU', R: 'D', Z: 'BU', AA: 'D', AM: 'BU', AN: 'D' },
   },
+  '1hFl9Wgl5IeaCJynLBu-0CgfmAYjxvv2oMVIUN8aVKPQ': { fms: { AF: 'AI', F: 'E' } },
   '1yXt2eIwx9a0b6GecUZc2xqFXOeEK3cBP5vxkGwwjStE': {
     fms: { S: 'J', X: 'CJ', AC: 'J', AI: 'CK' },
   },
