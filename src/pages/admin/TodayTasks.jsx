@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { Search, X, Loader2, Filter, Calendar, Clock, ChevronDown } from "lucide-react";
 import { getDisplayableImageUrl } from '../../utils/imageUtils';
+import { editorOwnerRange, normalizeEditorName } from '../../utils/taskAssignment';
 
 const AdminTodayTasks = () => {
   const [loading, setLoading] = useState(true);
@@ -127,13 +128,17 @@ const AdminTodayTasks = () => {
           const sheetData = result.data;
           group.taskIndices.forEach((taskIdx) => {
             const row = dataSheetRows[taskIdx];
-            const nameRef = parseSheetRef(row[9]);
+            const editorRange = editorOwnerRange(row[5], row[7]);
+            const nameRef = parseSheetRef(editorRange || row[9]);
             const plannedRef = parseSheetRef(row[7]);
             const personName = String(row[4] || "").trim();
             if (!nameRef || !plannedRef) return;
             let todayCount = 0;
             sheetData.slice(nameRef.startRowIndex).forEach((r) => {
-              if (String(r[nameRef.colIndex] || "").trim() === personName) {
+              const owner = String(r[nameRef.colIndex] || "").trim();
+              const matches = editorRange ? Boolean(owner && normalizeEditorName(owner) &&
+                normalizeEditorName(owner) === normalizeEditorName(personName)) : owner === personName;
+              if (matches) {
                 const d = new Date(r[plannedRef.colIndex]);
                 if (!isNaN(d.getTime()) && d.toLocaleDateString('en-GB') === todayDate) todayCount++;
               }
@@ -168,6 +173,7 @@ const AdminTodayTasks = () => {
         plannedCount: taskTodayCounts[idx] !== undefined ? taskTodayCounts[idx] : (fetchingTodayCounts ? "..." : 0),
         scriptUrl: row[25] || "",
         plannedSheetRef: row[7] || "",
+        sheetId: row[5] || "",
         actualSheetRef: row[8] || "",
         nameColRef: row[9] || "",
         taskNameColRef: row[26] || ""
@@ -227,7 +233,8 @@ const AdminTodayTasks = () => {
 
         const plannedP = parseSheetRef(task.plannedSheetRef);
         const actualP = parseSheetRef(task.actualSheetRef);
-        const nameP = parseSheetRef(task.nameColRef);
+        const editorRange = editorOwnerRange(task.sheetId, task.plannedSheetRef);
+        const nameP = parseSheetRef(editorRange || task.nameColRef);
         const taskP = parseSheetRef(task.taskNameColRef);
 
         const sheets = new Set();
@@ -253,7 +260,10 @@ const AdminTodayTasks = () => {
         if (nameP && nameP.sheetName) {
           const rows = cache[nameP.sheetName] || [];
           rows.slice(nameP.startRowIndex).forEach((r, idx) => {
-            if (String(r[nameP.colIndex] || "").trim() === task.personName) matchingIndices.push(idx);
+            const owner = String(r[nameP.colIndex] || "").trim();
+            const matches = editorRange ? Boolean(owner && normalizeEditorName(owner) &&
+              normalizeEditorName(owner) === normalizeEditorName(task.personName)) : owner === task.personName;
+            if (matches) matchingIndices.push(idx);
           });
         }
 

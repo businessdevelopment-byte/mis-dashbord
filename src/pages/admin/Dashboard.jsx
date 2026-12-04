@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { LayoutDashboard, Users, Calendar, Clock, AlertTriangle, Search, ChevronDown, Download, Filter, MessageSquare, Briefcase, TrendingUp, X, MapPin, Phone, Mail, User, Info, Loader2 } from 'lucide-react';
 import { getDisplayableImageUrl } from '../../utils/imageUtils';
+import { editorOwnerRange, normalizeEditorName } from '../../utils/taskAssignment';
 import {
   getTopScorers,
   getLowestScorers,
@@ -695,7 +696,8 @@ const AdminDashboard = () => {
 
     const plannedParsed = parseSheetRef(task.plannedSheetRef);
     const actualParsed = parseSheetRef(task.actualSheetRef);
-    const nameParsed = parseSheetRef(task.nameColRef);
+    const editorRange = editorOwnerRange(task.sheetId, task.plannedSheetRef);
+    const nameParsed = parseSheetRef(editorRange || task.nameColRef);
     const taskNameParsed = parseSheetRef(task.taskNameColRef);
     const delayParsed = parseSheetRef(task.delayColRef);
 
@@ -844,9 +846,11 @@ const AdminDashboard = () => {
           : nameSheetRows;
 
         matchingRowIndices = [];
+        const normalizeAssignee = editorRange ? normalizeEditorName : normalizeName;
+        const selectedAssignee = normalizeAssignee(employeeName);
         nameRowsFromStart.forEach((row, idx) => {
-          const nameInSheet = normalizeName(row[nameParsed.colIndex]);
-          if (nameInSheet === normalizeName(employeeName)) {
+          const nameInSheet = normalizeAssignee(row[nameParsed.colIndex]);
+          if (selectedAssignee && nameInSheet === selectedAssignee) {
             matchingRowIndices.push(idx);
           }
         });

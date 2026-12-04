@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { FileText, Loader2 } from 'lucide-react';
 import { pdf } from '@react-pdf/renderer';
 import AllModulesPDF from '../../../utils/AllModulesPDF';
+import { editorOwnerRange, normalizeEditorName } from '../../../utils/taskAssignment';
 
 const DailyReportButton = ({ dataSheetRows }) => {
   const [generating, setGenerating] = useState(false);
@@ -211,14 +212,17 @@ const DailyReportButton = ({ dataSheetRows }) => {
 
           const taskConfigs = group.taskIndices.map(idx => {
             const row = dataSheetRows[idx];
+            const editorRange = editorOwnerRange(row[5], row[7]);
+            const personName = String(row[4] || '').trim().replace(/\s+/g, ' ').toLowerCase();
             return {
               idx,
               groupName: String(row[2] || "").trim(),
               stageName: String(row[28] || "").trim(),
-              personName: String(row[4] || "").trim().replace(/\s+/g, ' ').toLowerCase(),
+              personName: editorRange ? normalizeEditorName(personName) : personName,
+              editorAssignment: Boolean(editorRange),
               plannedRef: parseSheetRef(row[7]),
               actualRef: parseSheetRef(row[8]),
-              nameRef: parseSheetRef(row[6]),
+              nameRef: parseSheetRef(editorRange || row[6]),
               taskNameRef: parseSheetRef(row[26]),
               delayRef: parseSheetRef(row[27]),
               defaultTaskName: row[3]
@@ -249,10 +253,12 @@ const DailyReportButton = ({ dataSheetRows }) => {
             nameColMap.forEach((personMap, colIndex) => {
               const rowPerson = String(r[colIndex] || "").trim().replace(/\s+/g, ' ').toLowerCase();
               if (!rowPerson) return;
-              const configs = personMap.get(rowPerson);
-              if (!configs) return; // Fast skip — no match for this person in this column
+              const editor = normalizeEditorName(rowPerson);
+              const configs = personMap.get(rowPerson) || [];
+              const assigned = editor && editor !== rowPerson ? personMap.get(editor) || [] : [];
 
-              configs.forEach(config => {
+              [...configs,...assigned].forEach(config => {
+                if ((config.editorAssignment ? editor : rowPerson)!==config.personName) return;
                 if (!config.nameRef || absoluteIdx < config.nameRef.startRowIndex) return;
 
                 const plannedVal = config.plannedRef ? r[config.plannedRef.colIndex] : "";
@@ -271,7 +277,8 @@ const DailyReportButton = ({ dataSheetRows }) => {
                   const isPastPending = !aDate && pDateAtMidnight && pDateAtMidnight.getTime() < todayAtMidnight.getTime();
 
                   if (isCompletedToday || isPlannedToday || isPastPending) {
-                    const dedupKey = `${config.groupName}|${rowPerson}|${absoluteIdx}`;
+                    const stage = config.editorAssignment ? config.plannedRef?.colIndex : '';
+                    const dedupKey = `${config.groupName}|${rowPerson}|${absoluteIdx}|${stage}`;
                     if (seenKeys.has(dedupKey)) return;
                     seenKeys.add(dedupKey);
 
