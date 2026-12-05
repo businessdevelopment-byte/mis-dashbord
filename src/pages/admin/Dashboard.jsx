@@ -698,6 +698,18 @@ const AdminDashboard = () => {
   const handleDrillDown = async (task, type, value, event) => {
     event.stopPropagation();
 
+    if (task.target === 0 && asCount(task.allPendingTillDate) === 0) {
+      setActiveDrillDown({
+        taskId: task.taskName,
+        type,
+        title: "Total Achievement Details",
+        rows: [],
+        loading: false,
+        emptyReason: "No tasks planned for the selected week.",
+      });
+      return;
+    }
+
     const plannedParsed = parseSheetRef(task.plannedSheetRef);
     const actualParsed = parseSheetRef(task.actualSheetRef);
     const editorRange = editorOwnerRange(task.sheetId, task.plannedSheetRef);

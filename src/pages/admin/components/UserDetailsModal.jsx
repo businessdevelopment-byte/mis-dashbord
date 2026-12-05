@@ -687,7 +687,7 @@ const UserDetailsModal = ({
                                                         </tr>
                                                     ))
                                                 ) : (
-                                                    <tr><td colSpan="4" className="px-4 py-10 text-center text-sm text-gray-500">No data available</td></tr>
+                                                    <tr><td colSpan="4" className="px-4 py-10 text-center text-sm text-gray-500">{activeDrillDown.emptyReason || "No data available"}</td></tr>
                                                 )}
                                             </tbody>
                                         </table>
@@ -719,7 +719,7 @@ const UserDetailsModal = ({
                                             ))
                                         ) : (
                                             <div className="text-center py-6 bg-gray-50 rounded-lg border border-dashed border-gray-300">
-                                                <p className="text-xs text-gray-500">No data available</p>
+                                                <p className="text-xs text-gray-500">{activeDrillDown.emptyReason || "No data available"}</p>
                                             </div>
                                         )}
                                     </div>
