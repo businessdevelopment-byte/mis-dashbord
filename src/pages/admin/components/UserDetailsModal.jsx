@@ -1,5 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom";
+import { filterScoreDetails } from '../../../utils/scorePeriods';
 import { X, Loader2, Filter, Calendar, ChevronDown, Printer } from "lucide-react";
 
 const UserDetailsModal = ({
@@ -9,7 +10,6 @@ const UserDetailsModal = ({
     setActiveDrillDown,
     handleDrillDown,
 }) => {
-    const [timeFilter, setTimeFilter] = React.useState("all");
     const [statusFilter, setStatusFilter] = React.useState("done");
 
     const handlePrint = () => {
@@ -380,48 +380,11 @@ const UserDetailsModal = ({
         }, 800);
     };
 
-    const parseDate = (dateStr) => {
-        if (!dateStr) return null;
-        // Expected format: dd/mm/yyyy hh:mm:ss
-        const parts = dateStr.split(" ");
-        const dateParts = parts[0].split("/");
-        if (dateParts.length !== 3) return null;
-        const day = parseInt(dateParts[0], 10);
-        const month = parseInt(dateParts[1], 10) - 1;
-        const year = parseInt(dateParts[2], 10);
-
-        if (parts.length > 1) {
-            const timeParts = parts[1].split(":");
-            const hours = parseInt(timeParts[0], 10) || 0;
-            const minutes = parseInt(timeParts[1], 10) || 0;
-            const seconds = parseInt(timeParts[2], 10) || 0;
-            return new Date(year, month, day, hours, minutes, seconds);
-        }
-        return new Date(year, month, day);
-    };
-
-    const isOnTimeRow = (row) => {
-        const delay = String(row.delay || "").trim();
-        const actual = String(row.actual || "").trim();
-        // On Time: actual is filled AND delay is zero, empty, or 00:00:00
-        return !isPendingRow(row) && /^$|^0+(?::0+){0,2}$/.test(delay);
-    };
-
-    const isPendingRow = (row) => {
-        const actual = String(row.actual || "").trim();
-        return !actual || /^(?:0(?:\.0+)?|[-–—]+|#\S+|n\/?a)$/i.test(actual);
-    };
-
-    const isDelayRow = (row) => {
-        return !isPendingRow(row) && !isOnTimeRow(row);
-    };
-
+    const isDelayRow = row => row.status === "delay";
     const getRowBg = (row) => {
-        // Pending (actual blank) takes highest priority — even if delay exists
-        if (isPendingRow(row)) return "bg-rose-100 hover:bg-rose-200";
-        if (isDelayRow(row)) return "bg-orange-100 hover:bg-orange-200";
-        if (isOnTimeRow(row)) return "bg-green-100 hover:bg-green-200";
-        return "hover:bg-gray-50";
+        if (row.status === "pending") return "bg-rose-100 hover:bg-rose-200";
+        if (row.status === "delay") return "bg-orange-100 hover:bg-orange-200";
+        return "bg-green-100 hover:bg-green-200";
     };
 
     const formatDecimal = (val) => {
@@ -431,39 +394,14 @@ const UserDetailsModal = ({
         return num % 1 === 0 ? num : num.toFixed(2);
     };
 
-    const filteredRows = React.useMemo(() => {
-        if (!activeDrillDown || !activeDrillDown.rows) return [];
-
-        let rows = activeDrillDown.rows;
-
-        // Status filter
-        if (statusFilter === "done") rows = rows.filter(row => !isPendingRow(row));
-        else if (statusFilter === "ontime") rows = rows.filter(isOnTimeRow);
-        else if (statusFilter === "pending") rows = activeDrillDown.allPendingRows || rows.filter(isPendingRow);
-        else if (statusFilter === "delay") rows = rows.filter(isDelayRow);
-
-        // Time filter
-        if (timeFilter === "all") return rows;
-
-        const now = new Date();
-        const todayAtMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-        return rows.filter(row => {
-            const rowDate = parseDate(row.actual) || parseDate(row.planned);
-            if (!rowDate) return false;
-
-            if (timeFilter === "today") {
-                return rowDate >= todayAtMidnight;
-            } else if (timeFilter === "week") {
-                const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-                return rowDate >= weekAgo;
-            } else if (timeFilter === "month") {
-                const monthAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-                return rowDate >= monthAgo;
-            }
-            return true;
-        });
-    }, [activeDrillDown, timeFilter, statusFilter]);
+    React.useEffect(() => setStatusFilter("done"), [activeDrillDown]);
+    const filteredRows = React.useMemo(
+        () => filterScoreDetails(activeDrillDown?.rows || [], statusFilter),
+        [activeDrillDown, statusFilter]
+    );
+    const emptyMessage = activeDrillDown?.rows?.length
+        ? "No tasks match this status in the selected period."
+        : "No tasks planned for the selected period.";
 
     return (
         <>
@@ -526,7 +464,7 @@ const UserDetailsModal = ({
                                                     <th className="px-3 py-2 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider whitespace-nowrap">Total Achievement</th>
                                                     <th className="px-3 py-2 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider whitespace-nowrap">% Work Not Done</th>
                                                     <th className="px-3 py-2 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider whitespace-nowrap">% Work Not Done on Time</th>
-                                                    <th className="px-3 py-2 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider whitespace-nowrap">All Pending Till Date</th>
+                                                    <th className="px-3 py-2 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider whitespace-nowrap">Pending in period</th>
                                                 </tr>
                                             </thead>
                                             <tbody className="bg-white divide-y divide-gray-200">
@@ -552,7 +490,7 @@ const UserDetailsModal = ({
                                                         </tr>
                                                     ))
                                                 ) : (
-                                                    <tr><td colSpan="8" className="px-3 py-2 text-center text-xs text-gray-500">No tasks available</td></tr>
+                                                    <tr><td colSpan="8" className="px-3 py-2 text-center text-xs text-gray-500">{selectedUserDetails.taskError ? "Task records failed to load." : "No steps assigned for this period."}</td></tr>
                                                 )}
                                             </tbody>
                                         </table>
@@ -582,7 +520,7 @@ const UserDetailsModal = ({
                                                             <p className="text-xs text-gray-700 font-semibold truncate">{task.department}</p>
                                                         </div>
                                                         <div>
-                                                            <p className="text-[10px] text-gray-400 font-medium uppercase">All Pending</p>
+                                                            <p className="text-[10px] text-gray-400 font-medium uppercase">Pending in period</p>
                                                             <p className="text-xs text-gray-700 font-semibold">{task.allPendingTillDate}</p>
                                                         </div>
                                                         <div>
@@ -598,7 +536,7 @@ const UserDetailsModal = ({
                                             ))
                                         ) : (
                                             <div className="text-center py-6 bg-gray-50 rounded-lg border border-dashed border-gray-300">
-                                                <p className="text-xs text-gray-500">No tasks available</p>
+                                                <p className="text-xs text-gray-500">{selectedUserDetails.taskError ? "Task records failed to load." : "No steps assigned for this period."}</p>
                                             </div>
                                         )}
                                     </div>
@@ -630,7 +568,10 @@ const UserDetailsModal = ({
                                     {activeDrillDown.title}
                                 </h3>
                                 <p className="text-xs text-gray-500 truncate">
-                                    {activeDrillDown.taskId} • <span className="font-bold text-blue-600">Total Tasks: {filteredRows.length}</span>
+                                    {activeDrillDown.taskId}
+                                </p>
+                                <p className="text-xs text-gray-500">
+                                    {activeDrillDown.periodLabel} · <span className="font-bold text-blue-700" role="status">Total Tasks: {filteredRows.length}</span>
                                 </p>
                             </div>
                             {/* Filters + Close */}
@@ -639,11 +580,11 @@ const UserDetailsModal = ({
                                     <>
                                         {/* Status Buttons */}
                                         <div className="flex items-center gap-1">
-                                            <button onClick={() => setStatusFilter("done")} className={`px-2 py-1 text-xs font-medium rounded transition-all ${statusFilter === "done" ? "bg-blue-700 text-white" : "bg-blue-50 text-blue-700 hover:bg-blue-100"}`}>Done</button>
-                                            <button onClick={() => setStatusFilter("all")} className={`px-2 py-1 text-xs font-medium rounded transition-all ${statusFilter === "all" ? "bg-gray-800 text-white" : "bg-white border border-gray-200 text-gray-600 hover:bg-gray-100"}`}>All</button>
-                                            <button onClick={() => setStatusFilter("ontime")} className={`px-2 py-1 text-xs font-medium rounded transition-all ${statusFilter === "ontime" ? "bg-green-600 text-white" : "bg-green-50 text-green-700 hover:bg-green-100"}`}>On Time</button>
-                                            <button onClick={() => setStatusFilter("pending")} className={`px-2 py-1 text-xs font-medium rounded transition-all ${statusFilter === "pending" ? "bg-rose-600 text-white" : "bg-rose-50 text-rose-700 hover:bg-rose-100"}`}>Pending</button>
-                                            <button onClick={() => setStatusFilter("delay")} className={`px-2 py-1 text-xs font-medium rounded transition-all ${statusFilter === "delay" ? "bg-orange-600 text-white" : "bg-orange-50 text-orange-700 hover:bg-orange-100"}`}>Delay</button>
+                                            <button type="button" onClick={() => setStatusFilter("done")} aria-pressed={statusFilter === "done"} className={`px-2 py-1 text-xs font-medium rounded transition-all ${statusFilter === "done" ? "bg-blue-700 text-white" : "bg-blue-50 text-blue-700 hover:bg-blue-100"}`}>Done</button>
+                                            <button type="button" onClick={() => setStatusFilter("all")} aria-pressed={statusFilter === "all"} className={`px-2 py-1 text-xs font-medium rounded transition-all ${statusFilter === "all" ? "bg-gray-800 text-white" : "bg-white border border-gray-200 text-gray-600 hover:bg-gray-100"}`}>All</button>
+                                            <button type="button" onClick={() => setStatusFilter("ontime")} aria-pressed={statusFilter === "ontime"} className={`px-2 py-1 text-xs font-medium rounded transition-all ${statusFilter === "ontime" ? "bg-green-600 text-white" : "bg-green-50 text-green-700 hover:bg-green-100"}`}>On Time</button>
+                                            <button type="button" onClick={() => setStatusFilter("pending")} aria-pressed={statusFilter === "pending"} className={`px-2 py-1 text-xs font-medium rounded transition-all ${statusFilter === "pending" ? "bg-rose-600 text-white" : "bg-rose-50 text-rose-700 hover:bg-rose-100"}`}>Pending</button>
+                                            <button type="button" onClick={() => setStatusFilter("delay")} aria-pressed={statusFilter === "delay"} className={`px-2 py-1 text-xs font-medium rounded transition-all ${statusFilter === "delay" ? "bg-orange-600 text-white" : "bg-orange-50 text-orange-700 hover:bg-orange-100"}`}>Delay</button>
                                         </div>
                                     </>
                                 )}
@@ -683,11 +624,11 @@ const UserDetailsModal = ({
                                                             <td className="px-4 py-3 text-sm text-gray-700">{row.taskName}</td>
                                                             <td className="px-4 py-3 text-sm text-gray-700">{row.planned}</td>
                                                             <td className="px-4 py-3 text-sm text-gray-500">{row.actual || '-'}</td>
-                                                            <td className={`px-4 py-3 text-sm font-medium ${isDelayRow(row) ? 'text-orange-600' : 'text-gray-700'}`}>{row.delay || '00:00:00'}</td>
+                                                            <td className={`px-4 py-3 text-sm font-medium ${isDelayRow(row) ? 'text-orange-600' : 'text-gray-700'}`}>{row.delay || '—'}</td>
                                                         </tr>
                                                     ))
                                                 ) : (
-                                                    <tr><td colSpan="4" className="px-4 py-10 text-center text-sm text-gray-500">{activeDrillDown.emptyReason || "No data available"}</td></tr>
+                                                    <tr><td colSpan="4" className="px-4 py-10 text-center text-sm text-gray-500">{emptyMessage}</td></tr>
                                                 )}
                                             </tbody>
                                         </table>
@@ -711,7 +652,7 @@ const UserDetailsModal = ({
                                                         <div className="col-span-2">
                                                             <p className="text-[10px] text-gray-400 font-medium uppercase">Delay</p>
                                                             <p className={`text-xs font-semibold ${row.delay && String(row.delay).toLowerCase().includes('late') ? 'text-red-600' : 'text-emerald-600'}`}>
-                                                                {row.delay || 'On Time'}
+                                                                {row.delay || (row.status === 'ontime' ? 'On time' : '—')}
                                                             </p>
                                                         </div>
                                                     </div>
@@ -719,7 +660,7 @@ const UserDetailsModal = ({
                                             ))
                                         ) : (
                                             <div className="text-center py-6 bg-gray-50 rounded-lg border border-dashed border-gray-300">
-                                                <p className="text-xs text-gray-500">{activeDrillDown.emptyReason || "No data available"}</p>
+                                                <p className="text-xs text-gray-500">{emptyMessage}</p>
                                             </div>
                                         )}
                                     </div>

@@ -2,7 +2,10 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { LayoutDashboard, Users, Calendar, Clock, AlertTriangle, Search, ChevronDown, Download, Filter, MessageSquare, Briefcase, TrendingUp, X, MapPin, Phone, Mail, User, Info, Loader2 } from 'lucide-react';
 import { getDisplayableImageUrl } from '../../utils/imageUtils';
-import { editorOwnerRange, normalizeEditorName } from '../../utils/taskAssignment';
+import {
+  displayPercent, readScoreTaskIndex, scoreDateInput, scoreDetailRows, scorePercent,
+  scorePeriod, scorePeriodLabel, scorePersonKey, scoreRange,
+} from '../../utils/scorePeriods';
 import {
   getTopScorers,
   getLowestScorers,
@@ -33,8 +36,6 @@ const weeklyColumns = {
   workNotDoneOnTime: "Done Late",
 };
 
-const asCount = (value) => Number(String(value ?? "").replaceAll(",", "")) || 0;
-const percentage = (count, target) => target ? count / target * 100 : 0;
 
 const getCurrentWeek = () => {
   const today = new Date();
@@ -58,14 +59,62 @@ const AdminDashboard = () => {
   const { user } = useAuth();
   const [selectedEmployees, setSelectedEmployees] = useState([]);
   // Dashboard Logic
-  const [dateRange, setDateRange] = useState(getCurrentWeek());
+  const [periodMode, setPeriodMode] = useState("week");
+  const [periodDate, setPeriodDate] = useState("");
+  const [taskIndex, setTaskIndex] = useState(null);
 
   // New State for Sheet Data
   const [loading, setLoading] = useState(true);
-  const [sheetEmployees, setSheetEmployees] = useState([]);
-  const [departmentScores, setDepartmentScores] = useState([]);
+  const [baseEmployees, setSheetEmployees] = useState([]);
+  const [baseDepartmentScores, setDepartmentScores] = useState([]);
   const [dataSheetRows, setDataSheetRows] = useState([]);
   const [dataSheetDateRange, setDataSheetDateRange] = useState({ fromDate: "", toDate: "" });
+  const selectedPeriod = useMemo(() => taskIndex && (
+    periodDate ? scoreRange(periodMode, periodDate) : { from: taskIndex.from, through: taskIndex.through }
+  ), [taskIndex, periodMode, periodDate]);
+  const periodPeople = useMemo(() => scorePeriod(taskIndex, selectedPeriod), [taskIndex, selectedPeriod]);
+  const activeDates = selectedPeriod
+    ? { fromDate: scoreDateInput(selectedPeriod.from), toDate: scoreDateInput(selectedPeriod.through) }
+    : dataSheetDateRange;
+  const sheetEmployees = useMemo(() => {
+    if (!selectedPeriod) return baseEmployees;
+    return baseEmployees.map(employee => {
+      const totals = periodPeople.get(scorePersonKey(employee.name));
+      if (!totals) return employee;
+      const { target, done, onTime, late, backlog, delegationTarget, delegationDone } = totals;
+      const score = scorePercent(done - delegationDone, target - delegationTarget) * 0.7 +
+        scorePercent(delegationDone, delegationTarget) * 0.3;
+      return {
+        ...employee,
+        startDate: scoreDateInput(selectedPeriod.from),
+        endDate: scoreDateInput(selectedPeriod.through),
+        target, actualWorkDone: done, score: displayPercent(score), weeklyWorkDone: displayPercent(score),
+        weeklyWorkDoneOnTime: displayPercent(scorePercent(target - done, target)),
+        totalWorkDone: displayPercent(scorePercent(late, target)),
+        weekPending: backlog, allPendingTillDate: target - done, workDoneOnTime: onTime,
+        workNotDoneOnTime: late,
+      };
+    });
+  }, [baseEmployees, periodPeople, selectedPeriod]);
+  const departmentScores = useMemo(() => {
+    if (!selectedPeriod) return baseDepartmentScores;
+    const departments = new Map();
+    for (const employee of sheetEmployees) {
+      const department = employee.department;
+      const totals = periodPeople.get(scorePersonKey(employee.name));
+      if (!department || !totals) continue;
+      if (!departments.has(department)) departments.set(department, { target: 0, done: 0, late: 0, backlog: 0 });
+      const group = departments.get(department);
+      group.target += totals.target;
+      group.done += totals.done;
+      group.late += totals.late;
+      group.backlog += totals.backlog;
+    }
+    return [...departments.entries()].map(([name, totals]) => ({
+      name, workNotDonePct: -scorePercent(totals.target - totals.done, totals.target),
+      notDoneOnTimePct: -scorePercent(totals.late, totals.target), pendingWorks: totals.backlog,
+    }));
+  }, [baseDepartmentScores, periodPeople, selectedPeriod, sheetEmployees]);
 
   // Dynamic Column Labels
   const [columnLabels, setColumnLabels] = useState({
@@ -131,7 +180,6 @@ const AdminDashboard = () => {
     return () => { document.body.style.overflow = ''; };
   }, [selectedUserDetails]);
   const [activeDrillDown, setActiveDrillDown] = useState(null);
-  const [drillDownLoading, setDrillDownLoading] = useState(false);
 
   // New State for Data Editing
   const [editableData, setEditableData] = useState({});
@@ -213,13 +261,20 @@ const AdminDashboard = () => {
         const getSheetUrl = (sheetName) => import.meta.env.DEV
           ? `/apps-script?sheet=${encodeURIComponent(sheetName)}`
           : `${scriptUrl}?sheet=${encodeURIComponent(sheetName)}`;
-        const [recordsResponse, archivedResponse, masterResponse, dataResponse, deptScoreResponse] = await Promise.all([
+        const taskIndexRequest = fetch(getSheetUrl("MIS Score Tasks"))
+          .then(response => response.json()).then(readScoreTaskIndex).catch(error => {
+            console.error("Could not load the MIS task index", error);
+            return null;
+          });
+        const [recordsResponse, archivedResponse, masterResponse, dataResponse, deptScoreResponse, index] = await Promise.all([
           fetch(getSheetUrl("For Records")),
           fetch(getSheetUrl("Archived")),
           fetch(getSheetUrl("Master")),
           fetch(getSheetUrl("Data")),
-          fetch(getSheetUrl("Department Score Graph"))
+          fetch(getSheetUrl("Department Score Graph")),
+          taskIndexRequest,
         ]);
+        setTaskIndex(index);
 
         const result = await recordsResponse.json();
         const archivedResult = await archivedResponse.json();
@@ -255,6 +310,7 @@ const AdminDashboard = () => {
         // Build image and designation maps from Master sheet (Column A: Name, Column D: Designation, Column E: Image, Column J: Reported By)
         const imageMap = {};
         const designationMap = {};
+        const departmentMap = {};
         const phoneMap = {};
         const reportedByMap = {};
         if (masterResult.success && Array.isArray(masterResult.data)) {
@@ -267,6 +323,7 @@ const AdminDashboard = () => {
             if (name) {
               if (imageUrl) imageMap[name] = imageUrl;
               if (designation) designationMap[name] = designation;
+              departmentMap[name] = row[2] || "";
               if (phone) phoneMap[name] = phone;
               if (reportedBy) reportedByMap[name] = reportedBy;
             }
@@ -358,7 +415,7 @@ const AdminDashboard = () => {
                 startDate: row[12] || "", // Column M (index 12)
                 endDate: row[13] || "",   // Column N (index 13)
                 designation: designationMap[normalizedName] || "",
-                department: "",
+                department: departmentMap[normalizedName] || "",
                 image: finalImageUrl,
 
                 score: row[5] || 0,       // Column F (index 5) - Weekly Work Done %
@@ -632,381 +689,34 @@ const AdminDashboard = () => {
   };
 
   const handleRowClick = (employee) => {
-    const personName = String(employee.name).trim();
-    const matchingRows = dataSheetRows.filter(row => {
-      const dataName = row[4] ? String(row[4]).trim() : "";
-      return dataName === personName;
+    const totals = periodPeople.get(scorePersonKey(employee.name));
+    const tasks = (totals?.steps || []).map(task => ({ ...task, department: employee.department }));
+    setSelectedUserDetails({
+      ...employee,
+      tasks,
+      periodLabel: selectedPeriod ? scorePeriodLabel(selectedPeriod) : "",
+      taskError: !taskIndex,
     });
-
-    const tasks = matchingRows.map(row => {
-      const target = asCount(row[10]);
-      const done = asCount(row[18]);
-      const onTime = asCount(row[20]);
-      return {
-      fmsName: row[2] || "",
-      taskName: row[3] || "",
-      nameColRef: row[9] || "",
-      taskNameColRef: row[26] || "",
-      department: row[0] || "",
-      sheetId: row[5] || "",
-      scriptUrl: row[25] || "",
-      plannedSheetRef: row[7] || "",
-      actualSheetRef: row[8] || "",
-      target,
-      totalAchievement: done,
-      workNotDone: percentage(target - done, target),
-      workNotDoneOnTime: percentage(done - onTime, target),
-      allPendingTillDate: row[14] || 0,
-      delayColRef: row[27] || "",
-      // fromDate/toDate: individual rows are empty; use global date range from header row (Col V/W)
-      fromDate: (row[21] && String(row[21]).trim()) || dataSheetDateRange.fromDate, // Column V (falls back to header value)
-      toDate: (row[22] && String(row[22]).trim()) || dataSheetDateRange.toDate       // Column W (falls back to header value)
-      };
-    });
-
-    setSelectedUserDetails({ ...employee, tasks });
   };
 
-  // Helper: Parse sheet reference like "FMS 1!O7:O"
-  const parseSheetRef = (ref) => {
-    if (!ref) return null;
-    const str = String(ref).trim();
-    const bangIndex = str.lastIndexOf("!");
-    if (bangIndex === -1) return { sheetName: str, colIndex: -1, startRowIndex: 0 };
-    let sheetName = str.substring(0, bangIndex).trim();
-    if (sheetName.startsWith("'") && sheetName.endsWith("'")) {
-      sheetName = sheetName.slice(1, -1).replace(/''/g, "'");
-    }
-    const rangePart = str.substring(bangIndex + 1);
-
-    const colMatch = rangePart.match(/^([A-Za-z]+)(\d*)/);
-    if (!colMatch) return { sheetName, colIndex: -1, startRowIndex: 0 };
-
-    const colLetter = colMatch[1].toUpperCase();
-    let colIndex = 0;
-    for (let i = 0; i < colLetter.length; i++) {
-      colIndex = colIndex * 26 + (colLetter.charCodeAt(i) - 64);
-    }
-    colIndex -= 1;
-
-    const startRow = colMatch[2] ? parseInt(colMatch[2]) : 1;
-    const startRowIndex = startRow > 0 ? startRow - 1 : 0;
-
-    return { sheetName, colIndex, startRowIndex };
-  };
-
-  const handleDrillDown = async (task, type, value, event) => {
+  const handleDrillDown = (task, type, _value, event) => {
     event.stopPropagation();
-
-    if (task.target === 0 && asCount(task.allPendingTillDate) === 0) {
-      setActiveDrillDown({
-        taskId: task.taskName,
-        type,
-        title: "Total Achievement Details",
-        rows: [],
-        loading: false,
-        emptyReason: "No tasks planned for the selected week.",
-      });
-      return;
-    }
-
-    const plannedParsed = parseSheetRef(task.plannedSheetRef);
-    const actualParsed = parseSheetRef(task.actualSheetRef);
-    const editorRange = editorOwnerRange(task.sheetId, task.plannedSheetRef);
-    const nameParsed = parseSheetRef(editorRange || task.nameColRef);
-    const taskNameParsed = parseSheetRef(task.taskNameColRef);
-    const delayParsed = parseSheetRef(task.delayColRef);
-
-    setDrillDownLoading(true);
     setActiveDrillDown({
       taskId: task.taskName,
       type,
-      title: `Total Achievement Details`,
-      rows: [],
-      loading: true
+      title: "Total Achievement Details",
+      periodLabel: selectedPeriod ? scorePeriodLabel(selectedPeriod) : "",
+      rows: scoreDetailRows(task.records),
+      loading: false,
     });
+  };
 
-    try {
-      const employeeName = String(selectedUserDetails?.name || "").trim();
-      const normalizeName = (name) => String(name || "")
-        .replace(/\u00a0/g, " ")
-        .trim()
-        .replace(/\s+/g, " ")
-        .toLocaleLowerCase();
-
-      const sheetDataCache = {};
-      const sheetsToFetch = new Set();
-      if (plannedParsed?.sheetName) sheetsToFetch.add(plannedParsed.sheetName);
-      if (actualParsed?.sheetName) sheetsToFetch.add(actualParsed.sheetName);
-      if (nameParsed?.sheetName) sheetsToFetch.add(nameParsed.sheetName);
-      if (taskNameParsed?.sheetName) sheetsToFetch.add(taskNameParsed.sheetName);
-      if (delayParsed?.sheetName) sheetsToFetch.add(delayParsed.sheetName);
-
-      const fetchPromises = [...sheetsToFetch].map(async (name) => {
-        const globalScriptUrl = String(import.meta.env.VITE_APPS_SCRIPT_URL || "").trim();
-        if (!globalScriptUrl) {
-          throw new Error("VITE_APPS_SCRIPT_URL is not configured.");
-        }
-
-        const urlsToTry = [globalScriptUrl];
-        let success = false;
-        for (const url of urlsToTry) {
-          try {
-            const fetchUrl = import.meta.env.DEV
-              ? new URL("/apps-script", window.location.origin)
-              : new URL(url);
-            fetchUrl.searchParams.set("sheet", name);
-            if (task.sheetId) {
-              fetchUrl.searchParams.set("spreadsheetId", task.sheetId);
-            }
-            
-            const res = await fetch(fetchUrl);
-            if (!res.ok) throw new Error(`HTTP error ${res.status}`);
-            const result = await res.json();
-            if (result.success && Array.isArray(result.data)) {
-              sheetDataCache[name] = result.data;
-              success = true;
-              break;
-            }
-          } catch (err) {
-            console.error(`Failed to fetch drill-down sheet ${name} using url ${url}:`, err);
-          }
-        }
-        if (!success) {
-          throw new Error(`Failed to fetch sheet ${name} from all attempted URLs`);
-        }
-      });
-      await Promise.all(fetchPromises);
-
-      const formatDateValue = (val) => {
-        if (val === undefined || val === null || val === "") return "";
-        const str = String(val);
-        if (/^\d{1,2}[/-]\d{1,2}[/-]\d{4}(?:\s|$)/.test(str)) return str;
-        const d = new Date(str);
-        if (!isNaN(d.getTime()) && (str.includes("T") || str.includes("-") || str.includes("/"))) {
-          const dd = String(d.getDate()).padStart(2, "0");
-          const mm = String(d.getMonth() + 1).padStart(2, "0");
-          const yyyy = d.getFullYear();
-          const hh = String(d.getHours()).padStart(2, "0");
-          const min = String(d.getMinutes()).padStart(2, "0");
-          const ss = String(d.getSeconds()).padStart(2, "0");
-          return `${dd}/${mm}/${yyyy} ${hh}:${min}:${ss}`;
-        }
-        return str;
-      };
-
-      const formatDurationValue = (val) => {
-        if (val === undefined || val === null || val === "") return "";
-        const str = String(val).toLowerCase();
-
-        // Handle ISO Date strings (often used for durations in Sheet JSON)
-        const d = new Date(val);
-        if (!isNaN(d.getTime()) && (String(val).includes("T") || String(val).includes("-"))) {
-          // Check if it's near the spreadsheet epoch (1899/1900)
-          const year = d.getUTCFullYear();
-          if (year <= 1900) {
-            // Spreadsheet epoch is usually Dec 30, 1899
-            const epoch = new Date(Date.UTC(1899, 11, 30));
-            const diffMs = d.getTime() - epoch.getTime();
-            const totalSeconds = Math.floor(diffMs / 1000);
-
-            if (totalSeconds >= 0) {
-              const h = Math.floor(totalSeconds / 3600);
-              const m = Math.floor((totalSeconds % 3600) / 60);
-              const s = totalSeconds % 60;
-              return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-            }
-          }
-          // For other dates, just show the time part as a fallback
-          const hh = String(d.getHours()).padStart(2, "0");
-          const mm = String(d.getMinutes()).padStart(2, "0");
-          const ss = String(d.getSeconds()).padStart(2, "0");
-          return `${hh}:${mm}:${ss}`;
-        }
-
-        // Handle "X day Y hr Z min" format
-        if (str.includes("day") || str.includes("hour") || str.includes("hr") || str.includes("min")) {
-          let days = 0, hours = 0, minutes = 0, seconds = 0;
-          const dayMatch = str.match(/(\d+)\s*day/);
-          const hrMatch = str.match(/(\d+)\s*(hour|hr)/);
-          const minMatch = str.match(/(\d+)\s*min/);
-          const secMatch = str.match(/(\d+)\s*sec/);
-
-          if (dayMatch) days = parseInt(dayMatch[1]);
-          if (hrMatch) hours = parseInt(hrMatch[1]);
-          if (minMatch) minutes = parseInt(minMatch[1]);
-          if (secMatch) seconds = parseInt(secMatch[1]);
-
-          const totalHours = (days * 24) + hours;
-          return `${String(totalHours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
-        }
-
-        // Handle numeric durations (fractions of a day)
-        if (!isNaN(val) && !isNaN(parseFloat(val))) {
-          const totalSeconds = Math.round(parseFloat(val) * 24 * 60 * 60);
-          const h = Math.floor(totalSeconds / 3600);
-          const m = Math.floor((totalSeconds % 3600) / 60);
-          const s = totalSeconds % 60;
-          return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-        }
-
-        return String(val);
-      };
-
-      let matchingRowIndices = null;
-
-      if (nameParsed && nameParsed.sheetName && nameParsed.colIndex >= 0) {
-        const nameSheetRows = sheetDataCache[nameParsed.sheetName] || [];
-        const nameRowsFromStart = nameParsed.startRowIndex > 0
-          ? nameSheetRows.slice(nameParsed.startRowIndex)
-          : nameSheetRows;
-
-        matchingRowIndices = [];
-        const normalizeAssignee = editorRange ? normalizeEditorName : normalizeName;
-        const selectedAssignee = normalizeAssignee(employeeName);
-        nameRowsFromStart.forEach((row, idx) => {
-          const nameInSheet = normalizeAssignee(row[nameParsed.colIndex]);
-          if (selectedAssignee && nameInSheet === selectedAssignee) {
-            matchingRowIndices.push(idx);
-          }
-        });
-      }
-
-      const getColumnValues = (parsed, formatter = formatDateValue) => {
-        if (!parsed || !parsed.sheetName || parsed.colIndex < 0) return [];
-        const allRows = sheetDataCache[parsed.sheetName] || [];
-        const rowsFromStart = parsed.startRowIndex > 0 ? allRows.slice(parsed.startRowIndex) : allRows;
-
-        if (matchingRowIndices !== null) {
-          return matchingRowIndices.map(idx =>
-            rowsFromStart[idx] !== undefined ? formatter(rowsFromStart[idx][parsed.colIndex]) : ""
-          );
-        } else {
-          return rowsFromStart.map(row => formatter(row[parsed.colIndex]));
-        }
-      };
-
-      const plannedValues = getColumnValues(plannedParsed);
-      const actualValues = getColumnValues(actualParsed);
-      const taskNameValues = getColumnValues(taskNameParsed, (val) => (val === undefined || val === null) ? "" : String(val));
-      const delayValues = getColumnValues(delayParsed, formatDurationValue);
-      const normalizedSummaryTaskName = normalizeName(task.taskName);
-      const normalizedEmployeeName = normalizeName(employeeName);
-      const summaryTaskName = normalizedEmployeeName && normalizedSummaryTaskName.endsWith(normalizedEmployeeName)
-        ? normalizedSummaryTaskName
-          .slice(0, -normalizedEmployeeName.length)
-          .replace(/[\s\-–—]+$/, "")
-        : normalizedSummaryTaskName;
-      const taskNameFilter = taskNameValues.some(
-        taskName => normalizeName(taskName) === summaryTaskName
-      ) ? summaryTaskName : null;
-
-      const maxLen = Math.max(plannedValues.length, actualValues.length, taskNameValues.length);
-      const rows = [];
-      const allPendingRows = [];
-      
-      const parseFilterDate = (val) => {
-        if (val === null || val === undefined || val === "") return null;
-        
-        // Handle Google Sheets numeric serial date (e.g., 46200)
-        const numVal = Number(val);
-        if (!isNaN(numVal) && numVal > 1000 && numVal < 100000) {
-          // Google Sheets epoch: Dec 30, 1899
-          const epoch = new Date(Date.UTC(1899, 11, 30));
-          return new Date(epoch.getTime() + numVal * 24 * 60 * 60 * 1000);
-        }
-        
-        const str = String(val).trim();
-        
-        // ISO format: 2026-05-19 or 2026-05-19T... 
-        if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
-          const isoDatePart = str.split('T')[0].split(' ')[0];
-          const parts = isoDatePart.split('-');
-          if (parts.length >= 3) {
-            return new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, parseInt(parts[2]));
-          }
-        }
-        
-        // dd/mm/yyyy or dd-mm-yyyy (with optional time)
-        const datePart = str.split(' ')[0];
-        const parts = datePart.split(/[-/]/);
-        if (parts.length === 3) {
-          if (parts[2].length === 4) {
-            // dd/mm/yyyy
-            return new Date(parseInt(parts[2]), parseInt(parts[1]) - 1, parseInt(parts[0]));
-          }
-          if (parts[0].length === 4) {
-            // yyyy/mm/dd
-            return new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, parseInt(parts[2]));
-          }
-        }
-        
-        const d = new Date(str);
-        return isNaN(d.getTime()) ? null : d;
-      };
-
-      console.log("[DrillDown Filter] fromDate raw:", task.fromDate, "| toDate raw:", task.toDate);
-      const filterFrom = parseFilterDate(task.fromDate);
-      const filterTo = parseFilterDate(task.toDate);
-      if (filterTo) filterTo.setHours(23, 59, 59, 999);
-      console.log("[DrillDown Filter] filterFrom:", filterFrom, "| filterTo:", filterTo);
-
-      for (let i = 0; i < maxLen; i++) {
-        const plannedVal = plannedValues[i] || "";
-        const actualVal = actualValues[i] || "";
-        const delayVal = delayValues[i] || "";
-        const detailTaskName = taskNameValues[i] || "";
-
-        if (taskNameFilter && normalizeName(detailTaskName) !== taskNameFilter) continue;
-        
-        // Include all rows that have at least a planned date
-        if (plannedVal) {
-          const pDate = parseFilterDate(plannedVal);
-          const inRange = pDate && (!filterFrom || pDate >= filterFrom) && (!filterTo || pDate <= filterTo);
-
-          if (inRange) {
-            rows.push({
-              taskName: detailTaskName,
-              planned: plannedVal,
-              actual: actualVal,
-              delay: delayVal
-            });
-          }
-
-          // Collect all pending tasks (ignoring date range)
-          const isPending = String(actualVal || "").trim() === "";
-          if (isPending) {
-            allPendingRows.push({
-              taskName: detailTaskName,
-              planned: plannedVal,
-              actual: actualVal,
-              delay: delayVal
-            });
-          }
-        }
-      }
-
-      setActiveDrillDown({
-        taskId: task.taskName,
-        type,
-        title: `Total Achievement Details`,
-        rows,
-        allPendingRows,
-        loading: false
-      });
-    } catch (error) {
-      console.error("Error fetching drill-down data:", error);
-      setActiveDrillDown({
-        taskId: task.taskName,
-        type,
-        title: `Total Achievement Details`,
-        rows: [],
-        loading: false,
-        error: error.message
-      });
-    } finally {
-      setDrillDownLoading(false);
-    }
+  const changePeriod = (mode, date) => {
+    if (!scoreRange(mode, date)) return;
+    setPeriodMode(mode);
+    setPeriodDate(date);
+    setActiveDrillDown(null);
+    setSelectedUserDetails(null);
   };
 
   const handleWhatsAppSubmit = async (e) => {
@@ -1182,8 +892,27 @@ VSNAPU.`;
         pendingTasks={sortedPendingList}
         departmentScores={departmentScores}
         dataSheetRows={dataSheetRows}
-        dataSheetDateRange={dataSheetDateRange}
+        dataSheetDateRange={activeDates}
       />
+
+      <section aria-label="Score period" className="flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white p-3">
+        <label className="flex flex-col gap-1 text-sm font-medium">
+          View scores by
+          <select className="rounded border border-gray-300 px-3 py-2" value={periodMode} disabled={!taskIndex}
+            onChange={event => changePeriod(event.target.value, periodDate || scoreDateInput(taskIndex.from))}>
+            <option value="week">Week</option>
+            <option value="day">Day</option>
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-sm font-medium">
+          {periodMode === "week" ? "Date in the week" : "Date"}
+          <input type="date" className="rounded border border-gray-300 px-3 py-2" disabled={!taskIndex}
+            value={periodDate || (taskIndex ? scoreDateInput(taskIndex.from) : "")}
+            onChange={event => changePeriod(periodMode, event.target.value)} />
+        </label>
+        {selectedPeriod && <p className="pb-2 text-sm text-gray-600" role="status">{scorePeriodLabel(selectedPeriod)}</p>}
+        {!loading && !taskIndex && <p className="pb-2 text-sm text-red-700" role="alert">Task records could not load. Refresh the page to retry.</p>}
+      </section>
 
       {/* Employee List */}
       <EmployeeListSection
