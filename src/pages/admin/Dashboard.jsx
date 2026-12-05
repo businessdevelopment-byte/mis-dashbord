@@ -21,6 +21,21 @@ import ChartsGrid from "./components/ChartsGrid";
 import DepartmentScoreChart from "../../components/charts/DepartmentScoreChart";
 import { useAuth } from "../../contexts/AuthContext";
 
+const weeklyColumns = {
+  target: "Weekly Target",
+  actualWork: "Total Achievement",
+  weeklyDone: "Overall Score",
+  weeklyOnTime: "% Work Not Done",
+  totalWork: "% Work Not Done On Time",
+  weekPending: "All Pending Till Week End",
+  allPending: "Weekly Tasks Not Done",
+  workDoneOnTime: "Done On Time",
+  workNotDoneOnTime: "Done Late",
+};
+
+const asCount = (value) => Number(String(value ?? "").replaceAll(",", "")) || 0;
+const percentage = (count, target) => target ? count / target * 100 : 0;
+
 const getCurrentWeek = () => {
   const today = new Date();
   const startOfWeek = new Date(today);
@@ -56,15 +71,7 @@ const AdminDashboard = () => {
   const [columnLabels, setColumnLabels] = useState({
     name: "Name",
     designation: "Designation",
-    target: "Current Week Planned",
-    actualWork: "Current Week Actual",
-    weeklyDone: "Curent Week Actual %",
-    weeklyOnTime: "% Work Not Done",
-    totalWork: "Work Not Done On Time %",
-    weekPending: "All Pending Till Week End",
-    allPending: "Work Not Done",
-    workDoneOnTime: "Work Done On Time",
-    workNotDoneOnTime: "Work Not Done On Time",
+    ...weeklyColumns,
   });
 
   // Column Visibility State
@@ -325,15 +332,7 @@ const AdminDashboard = () => {
               ...prev,
               name: headers[2] || prev.name,
               designation: headers[3] || prev.designation,
-              target: "Current Week Planned",
-              actualWork: "Current Week Actual",
-              weeklyDone: "Curent Week Actual %",
-              weeklyOnTime: "% Work Not Done",
-              totalWork: "Work Not Done On Time %",
-              weekPending: "All Pending Till Week End",
-              allPending: "Work Not Done",
-              workDoneOnTime: "Work Done On Time",
-              workNotDoneOnTime: "Work Not Done On Time"
+              ...weeklyColumns,
             }));
           }
 
@@ -639,7 +638,11 @@ const AdminDashboard = () => {
       return dataName === personName;
     });
 
-    const tasks = matchingRows.map(row => ({
+    const tasks = matchingRows.map(row => {
+      const target = asCount(row[10]);
+      const done = asCount(row[18]);
+      const onTime = asCount(row[20]);
+      return {
       fmsName: row[2] || "",
       taskName: row[3] || "",
       nameColRef: row[9] || "",
@@ -649,16 +652,17 @@ const AdminDashboard = () => {
       scriptUrl: row[25] || "",
       plannedSheetRef: row[7] || "",
       actualSheetRef: row[8] || "",
-      target: row[10] || 0,
-      totalAchievement: row[11] || 0,
-      workNotDone: row[12] || 0,
-      workNotDoneOnTime: row[13] || 0,
+      target,
+      totalAchievement: done,
+      workNotDone: percentage(target - done, target),
+      workNotDoneOnTime: percentage(done - onTime, target),
       allPendingTillDate: row[14] || 0,
       delayColRef: row[27] || "",
       // fromDate/toDate: individual rows are empty; use global date range from header row (Col V/W)
       fromDate: (row[21] && String(row[21]).trim()) || dataSheetDateRange.fromDate, // Column V (falls back to header value)
       toDate: (row[22] && String(row[22]).trim()) || dataSheetDateRange.toDate       // Column W (falls back to header value)
-    }));
+      };
+    });
 
     setSelectedUserDetails({ ...employee, tasks });
   };
@@ -945,13 +949,8 @@ const AdminDashboard = () => {
         
         // Include all rows that have at least a planned date
         if (plannedVal) {
-          let inRange = true;
           const pDate = parseFilterDate(plannedVal);
-          
-          if (pDate) {
-            if (filterFrom && pDate < filterFrom) inRange = false;
-            if (filterTo && pDate > filterTo) inRange = false;
-          }
+          const inRange = pDate && (!filterFrom || pDate >= filterFrom) && (!filterTo || pDate <= filterTo);
 
           if (inRange) {
             rows.push({

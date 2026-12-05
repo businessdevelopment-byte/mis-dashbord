@@ -10,7 +10,7 @@ const UserDetailsModal = ({
     handleDrillDown,
 }) => {
     const [timeFilter, setTimeFilter] = React.useState("all");
-    const [statusFilter, setStatusFilter] = React.useState("all");
+    const [statusFilter, setStatusFilter] = React.useState("done");
 
     const handlePrint = () => {
         if (!selectedUserDetails) return;
@@ -404,19 +404,16 @@ const UserDetailsModal = ({
         const delay = String(row.delay || "").trim();
         const actual = String(row.actual || "").trim();
         // On Time: actual is filled AND delay is zero, empty, or 00:00:00
-        return actual !== "" && (delay === "00:00:00" || delay === "0" || delay === "00:00" || delay === "");
+        return !isPendingRow(row) && /^$|^0+(?::0+){0,2}$/.test(delay);
     };
 
     const isPendingRow = (row) => {
         const actual = String(row.actual || "").trim();
-        return actual === "";
+        return !actual || /^(?:0(?:\.0+)?|[-–—]+|#\S+|n\/?a)$/i.test(actual);
     };
 
     const isDelayRow = (row) => {
-        const delay = String(row.delay || "").trim();
-        const actual = String(row.actual || "").trim();
-        // Delay: has a real delay value (not empty, not zero) AND is NOT pending (actual is NOT blank)
-        return actual !== "" && delay !== "" && delay !== "00:00:00" && delay !== "0";
+        return !isPendingRow(row) && !isOnTimeRow(row);
     };
 
     const getRowBg = (row) => {
@@ -440,7 +437,8 @@ const UserDetailsModal = ({
         let rows = activeDrillDown.rows;
 
         // Status filter
-        if (statusFilter === "ontime") rows = rows.filter(isOnTimeRow);
+        if (statusFilter === "done") rows = rows.filter(row => !isPendingRow(row));
+        else if (statusFilter === "ontime") rows = rows.filter(isOnTimeRow);
         else if (statusFilter === "pending") rows = activeDrillDown.allPendingRows || rows.filter(isPendingRow);
         else if (statusFilter === "delay") rows = rows.filter(isDelayRow);
 
@@ -548,8 +546,8 @@ const UserDetailsModal = ({
                                                                     {task.totalAchievement}
                                                                 </span>
                                                             </td>
-                                                            <td className="px-3 py-2 text-xs text-gray-900">{formatDecimal(task.workNotDone)}</td>
-                                                            <td className="px-3 py-2 text-xs text-gray-900">{formatDecimal(task.workNotDoneOnTime)}</td>
+                                                            <td className="px-3 py-2 text-xs text-gray-900">{formatDecimal(task.workNotDone)}%</td>
+                                                            <td className="px-3 py-2 text-xs text-gray-900">{formatDecimal(task.workNotDoneOnTime)}%</td>
                                                             <td className="px-3 py-2 text-xs text-gray-900">{task.allPendingTillDate}</td>
                                                         </tr>
                                                     ))
@@ -589,11 +587,11 @@ const UserDetailsModal = ({
                                                         </div>
                                                         <div>
                                                             <p className="text-[10px] text-gray-400 font-medium uppercase">% Not Done</p>
-                                                            <p className="text-xs text-gray-700 font-semibold">{formatDecimal(task.workNotDone)}</p>
+                                                            <p className="text-xs text-gray-700 font-semibold">{formatDecimal(task.workNotDone)}%</p>
                                                         </div>
                                                         <div>
                                                             <p className="text-[10px] text-gray-400 font-medium uppercase">% Late</p>
-                                                            <p className="text-xs text-gray-700 font-semibold">{formatDecimal(task.workNotDoneOnTime)}</p>
+                                                            <p className="text-xs text-gray-700 font-semibold">{formatDecimal(task.workNotDoneOnTime)}%</p>
                                                         </div>
                                                     </div>
                                                 </div>
@@ -641,6 +639,7 @@ const UserDetailsModal = ({
                                     <>
                                         {/* Status Buttons */}
                                         <div className="flex items-center gap-1">
+                                            <button onClick={() => setStatusFilter("done")} className={`px-2 py-1 text-xs font-medium rounded transition-all ${statusFilter === "done" ? "bg-blue-700 text-white" : "bg-blue-50 text-blue-700 hover:bg-blue-100"}`}>Done</button>
                                             <button onClick={() => setStatusFilter("all")} className={`px-2 py-1 text-xs font-medium rounded transition-all ${statusFilter === "all" ? "bg-gray-800 text-white" : "bg-white border border-gray-200 text-gray-600 hover:bg-gray-100"}`}>All</button>
                                             <button onClick={() => setStatusFilter("ontime")} className={`px-2 py-1 text-xs font-medium rounded transition-all ${statusFilter === "ontime" ? "bg-green-600 text-white" : "bg-green-50 text-green-700 hover:bg-green-100"}`}>On Time</button>
                                             <button onClick={() => setStatusFilter("pending")} className={`px-2 py-1 text-xs font-medium rounded transition-all ${statusFilter === "pending" ? "bg-rose-600 text-white" : "bg-rose-50 text-rose-700 hover:bg-rose-100"}`}>Pending</button>
