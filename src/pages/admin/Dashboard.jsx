@@ -895,9 +895,13 @@ VSNAPU.`;
         dataSheetDateRange={activeDates}
       />
 
-      <section aria-label="Score period" className="flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white p-3">
+      <form aria-label="Score period" className="flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white p-3"
+        onSubmit={event => {
+          event.preventDefault();
+          changePeriod(periodMode, new FormData(event.currentTarget).get("date"));
+        }}>
         <label className="flex flex-col gap-1 text-sm font-medium">
-          View scores by
+          <span>View scores by</span>
           <select className="rounded border border-gray-300 px-3 py-2" value={periodMode} disabled={!taskIndex}
             onChange={event => changePeriod(event.target.value, periodDate || scoreDateInput(taskIndex.from))}>
             <option value="week">Week</option>
@@ -906,13 +910,17 @@ VSNAPU.`;
         </label>
         <label className="flex flex-col gap-1 text-sm font-medium">
           {periodMode === "week" ? "Date in the week" : "Date"}
-          <input type="date" className="rounded border border-gray-300 px-3 py-2" disabled={!taskIndex}
-            value={periodDate || (taskIndex ? scoreDateInput(taskIndex.from) : "")}
-            onChange={event => changePeriod(periodMode, event.target.value)} />
+          <input type="date" name="date" required className="rounded border border-gray-300 px-3 py-2" disabled={!taskIndex}
+            key={periodDate || taskIndex?.from}
+            defaultValue={periodDate || (taskIndex ? scoreDateInput(taskIndex.from) : "")} />
         </label>
+        <button type="submit" disabled={!taskIndex}
+          className="rounded bg-blue-700 px-3 py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50">
+          Apply date
+        </button>
         {selectedPeriod && <p className="pb-2 text-sm text-gray-600" role="status">{scorePeriodLabel(selectedPeriod)}</p>}
         {!loading && !taskIndex && <p className="pb-2 text-sm text-red-700" role="alert">Task records could not load. Refresh the page to retry.</p>}
-      </section>
+      </form>
 
       {/* Employee List */}
       <EmployeeListSection
