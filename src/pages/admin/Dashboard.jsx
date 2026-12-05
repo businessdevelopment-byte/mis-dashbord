@@ -4,7 +4,7 @@ import { LayoutDashboard, Users, Calendar, Clock, AlertTriangle, Search, Chevron
 import { getDisplayableImageUrl } from '../../utils/imageUtils';
 import {
   displayPercent, readScoreTaskIndex, scoreDateInput, scoreDetailRows, scorePercent,
-  scorePeriod, scorePeriodLabel, scorePersonKey, scoreRange,
+  scorePeriod, scorePeriodLabel, scorePersonKey, scoreRange, scoreWeeks,
 } from '../../utils/scorePeriods';
 import {
   getTopScorers,
@@ -36,6 +36,8 @@ const weeklyColumns = {
   workNotDoneOnTime: "Done Late",
 };
 
+const periodInputClass = "rounded border border-gray-300 px-3 py-2";
+
 
 const getCurrentWeek = () => {
   const today = new Date();
@@ -60,7 +62,8 @@ const AdminDashboard = () => {
   const [selectedEmployees, setSelectedEmployees] = useState([]);
   // Dashboard Logic
   const [periodMode, setPeriodMode] = useState("week");
-  const [periodDate, setPeriodDate] = useState("");
+  const [periodOverride, setPeriodOverride] = useState(null);
+  const [periodError, setPeriodError] = useState("");
   const [taskIndex, setTaskIndex] = useState(null);
 
   // New State for Sheet Data
@@ -69,9 +72,11 @@ const AdminDashboard = () => {
   const [baseDepartmentScores, setDepartmentScores] = useState([]);
   const [dataSheetRows, setDataSheetRows] = useState([]);
   const [dataSheetDateRange, setDataSheetDateRange] = useState({ fromDate: "", toDate: "" });
-  const selectedPeriod = useMemo(() => taskIndex && (
-    periodDate ? scoreRange(periodMode, periodDate) : { from: taskIndex.from, through: taskIndex.through }
-  ), [taskIndex, periodMode, periodDate]);
+  const defaultPeriod = useMemo(() => taskIndex && ({
+    from: taskIndex.from, through: taskIndex.through,
+  }), [taskIndex]);
+  const selectedPeriod = periodOverride ?? defaultPeriod;
+  const weeks = useMemo(() => scoreWeeks(taskIndex), [taskIndex]);
   const periodPeople = useMemo(() => scorePeriod(taskIndex, selectedPeriod), [taskIndex, selectedPeriod]);
   const activeDates = selectedPeriod
     ? { fromDate: scoreDateInput(selectedPeriod.from), toDate: scoreDateInput(selectedPeriod.through) }
@@ -79,9 +84,9 @@ const AdminDashboard = () => {
   const sheetEmployees = useMemo(() => {
     if (!selectedPeriod) return baseEmployees;
     return baseEmployees.map(employee => {
-      const totals = periodPeople.get(scorePersonKey(employee.name));
-      if (!totals) return employee;
-      const { target, done, onTime, late, backlog, delegationTarget, delegationDone } = totals;
+      const {
+        target = 0, done = 0, onTime = 0, late = 0, backlog = 0, delegationTarget = 0, delegationDone = 0,
+      } = periodPeople.get(scorePersonKey(employee.name)) ?? {};
       const score = scorePercent(done - delegationDone, target - delegationTarget) * 0.7 +
         scorePercent(delegationDone, delegationTarget) * 0.3;
       return {
@@ -117,11 +122,17 @@ const AdminDashboard = () => {
   }, [baseDepartmentScores, periodPeople, selectedPeriod, sheetEmployees]);
 
   // Dynamic Column Labels
-  const [columnLabels, setColumnLabels] = useState({
+  const [savedColumnLabels, setColumnLabels] = useState({
     name: "Name",
     designation: "Designation",
     ...weeklyColumns,
   });
+  const columnLabels = periodMode === "week" ? savedColumnLabels : {
+    ...savedColumnLabels,
+    target: periodMode === "day" ? "Daily Target" : "Period Target",
+    weekPending: "All Pending Till Period End",
+    allPending: "Tasks Not Done",
+  };
 
   // Column Visibility State
   const ALL_COLUMNS = [
@@ -711,12 +722,41 @@ const AdminDashboard = () => {
     });
   };
 
-  const changePeriod = (mode, date) => {
-    if (!scoreRange(mode, date)) return;
-    setPeriodMode(mode);
-    setPeriodDate(date);
+  const applyPeriod = (period) => {
+    setPeriodOverride(period);
+    setPeriodError("");
     setActiveDrillDown(null);
     setSelectedUserDetails(null);
+  };
+
+  const changePeriodMode = (mode) => {
+    setPeriodMode(mode);
+    setPeriodError("");
+    if (mode === "week") applyPeriod(null);
+    if (mode === "day" && selectedPeriod) {
+      applyPeriod({ from: selectedPeriod.from, through: selectedPeriod.from });
+    }
+  };
+
+  const applyDateFilter = (event) => {
+    event.preventDefault();
+    if (periodMode === "week") return;
+    const dates = new FormData(event.currentTarget);
+    const period = scoreRange(periodMode, dates.get("from"), dates.get("through"));
+    if (period) {
+      applyPeriod(period);
+    } else {
+      setPeriodError(periodMode === "range"
+        ? "Choose a From date on or before the To date."
+        : "Choose a valid date.");
+    }
+  };
+
+  const clearFilters = () => {
+    setPeriodMode("week");
+    applyPeriod(null);
+    setFilterName("");
+    setFilterDepartment("");
   };
 
   const handleWhatsAppSubmit = async (e) => {
@@ -895,30 +935,55 @@ VSNAPU.`;
         dataSheetDateRange={activeDates}
       />
 
-      <form aria-label="Score period" className="flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white p-3"
-        onSubmit={event => {
-          event.preventDefault();
-          changePeriod(periodMode, new FormData(event.currentTarget).get("date"));
-        }}>
-        <label className="flex flex-col gap-1 text-sm font-medium">
-          <span>View scores by</span>
-          <select className="rounded border border-gray-300 px-3 py-2" value={periodMode} disabled={!taskIndex}
-            onChange={event => changePeriod(event.target.value, periodDate || scoreDateInput(taskIndex.from))}>
+      <form aria-label="Score filters" className="flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white p-3"
+        onSubmit={applyDateFilter} onInput={() => periodError && setPeriodError("")}>
+        <div className="flex flex-col gap-1 text-sm font-medium">
+          <label htmlFor="score-period-mode">View scores by</label>
+          <select id="score-period-mode" className={periodInputClass} value={periodMode} disabled={!taskIndex}
+            onChange={event => changePeriodMode(event.target.value)}>
             <option value="week">Week</option>
             <option value="day">Day</option>
+            <option value="range">Date range</option>
           </select>
-        </label>
-        <label className="flex flex-col gap-1 text-sm font-medium">
-          {periodMode === "week" ? "Date in the week" : "Date"}
-          <input type="date" name="date" required className="rounded border border-gray-300 px-3 py-2" disabled={!taskIndex}
-            key={periodDate || taskIndex?.from}
-            defaultValue={periodDate || (taskIndex ? scoreDateInput(taskIndex.from) : "")} />
-        </label>
-        <button type="submit" disabled={!taskIndex}
-          className="rounded bg-blue-700 px-3 py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50">
-          Apply date
+        </div>
+        {periodMode === "week" ? (
+          <div className="flex flex-col gap-1 text-sm font-medium">
+            <label htmlFor="score-week">Reporting week</label>
+            <select id="score-week" className={periodInputClass} disabled={!taskIndex}
+              value={periodOverride ? String(periodOverride.from) : ""}
+              onChange={event => applyPeriod(weeks.find(week => String(week.from) === event.target.value) ?? null)}>
+              <option value="">{defaultPeriod ? scorePeriodLabel(defaultPeriod) + " (default)" : "Default period"}</option>
+              {weeks.map(week => <option value={week.from} key={week.from}>{scorePeriodLabel(week)}</option>)}
+            </select>
+          </div>
+        ) : (
+          <>
+            <label className="flex flex-col gap-1 text-sm font-medium">
+              {periodMode === "day" ? "Date" : "From"}
+              <input type="date" name="from" required className={periodInputClass}
+                key={periodMode + activeDates.fromDate} defaultValue={activeDates.fromDate}
+                aria-invalid={Boolean(periodError)} />
+            </label>
+            {periodMode === "range" && (
+              <label className="flex flex-col gap-1 text-sm font-medium">
+                To
+                <input type="date" name="through" required className={periodInputClass}
+                  key={activeDates.toDate} defaultValue={activeDates.toDate}
+                  aria-invalid={Boolean(periodError)} />
+              </label>
+            )}
+            <button type="submit"
+              className="rounded bg-blue-700 px-3 py-2 text-sm font-medium text-white hover:bg-blue-800">
+              {periodMode === "day" ? "Apply date" : "Apply range"}
+            </button>
+          </>
+        )}
+        <button type="button" onClick={clearFilters}
+          className="rounded border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">
+          Clear filters
         </button>
         {selectedPeriod && <p className="pb-2 text-sm text-gray-600" role="status">{scorePeriodLabel(selectedPeriod)}</p>}
+        {periodError && <p className="w-full text-sm text-red-700" role="alert">{periodError}</p>}
         {!loading && !taskIndex && <p className="pb-2 text-sm text-red-700" role="alert">Task records could not load. Refresh the page to retry.</p>}
       </form>
 

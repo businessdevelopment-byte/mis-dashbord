@@ -11,13 +11,42 @@ export function scoreDateInput(day) {
   return new Date(epoch + day * SECONDS_PER_DAY * 1000).toISOString().slice(0, 10);
 }
 
-export function scoreRange(mode, date) {
+function scoreDay(date) {
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
   const day = (Date.parse(date + 'T00:00:00Z') - epoch) / (SECONDS_PER_DAY * 1000);
-  if (!Number.isInteger(day) || scoreDateInput(day) !== date) return null;
-  if (mode === 'day') return { from: day, through: day };
+  return Number.isInteger(day) && scoreDateInput(day) === date ? day : null;
+}
+
+function mondayOf(day) {
   const weekday = new Date(epoch + day * SECONDS_PER_DAY * 1000).getUTCDay();
-  const from = day - (weekday + 6) % 7;
-  return { from, through: from + 6 };
+  return day - (weekday + 6) % 7;
+}
+
+export function scoreRange(mode, fromDate, throughDate) {
+  const from = scoreDay(fromDate);
+  if (from === null) return null;
+  if (mode === 'day') return { from, through: from };
+  if (mode !== 'range') return null;
+  const through = scoreDay(throughDate);
+  return through !== null && through >= from ? { from, through } : null;
+}
+
+export function scoreWeeks(index) {
+  if (!index) return [];
+  let oldest = Math.min(index.from, index.today);
+  for (const { records } of index.groups) {
+    for (const [, planned] of records) {
+      const day = Math.floor(planned / SECONDS_PER_DAY);
+      if (day > 36000 && day < oldest) oldest = day;
+    }
+  }
+  const weeks = [];
+  const firstWeek = mondayOf(oldest);
+  for (let from = mondayOf(index.today); from >= firstWeek; from -= 7) {
+    const through = from + 6;
+    if (from !== index.from || through !== index.through) weeks.push({ from, through });
+  }
+  return weeks;
 }
 
 export function scorePeriodLabel({ from, through }) {
